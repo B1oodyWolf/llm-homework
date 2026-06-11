@@ -1,0 +1,227 @@
+\documentclass[UTF8,a4paper,12pt]{ctexart}
+
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{booktabs}
+\usepackage{geometry}
+\usepackage{hyperref}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{listings}
+
+\geometry{left=2.6cm,right=2.6cm,top=2.6cm,bottom=2.6cm}
+\setlist{nosep,leftmargin=2em}
+\hypersetup{colorlinks=true,linkcolor=blue,urlcolor=blue,citecolor=blue}
+
+\lstset{
+  basicstyle=\ttfamily\small,
+  breaklines=true,
+  frame=single,
+  columns=fullflexible,
+  backgroundcolor=\color{gray!6}
+}
+
+\title{大语言模型训练与微调实践报告}
+\author{网络与智能系统课程实验}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+本实践围绕两个层次的语言模型训练任务展开。第一部分使用 MiniMind 框架进行小型语言模型的从头预训练，目标是理解自回归语言模型的训练流程、损失变化和训练日志可视化方法。第二部分基于 Qwen3-0.6B 构造中文数学推理微调实验，使用 GSM8K\_zh 风格数据进行 LoRA 监督微调，并进一步用少量 chosen/rejected 偏好对构造 DPO 后训练，使模型倾向于输出步骤清楚、答案格式规范的解题过程。报告重点说明实验目的、算例数据、模型方法、训练配置、日志现象和显存优化处理。
+\end{abstract}
+
+\section{实验背景与主要目的}
+
+本实验不是单纯调用现成大模型，而是从两个互补角度理解大语言模型训练：
+
+\begin{enumerate}
+  \item \textbf{从头训练实验：}在 MiniMind 项目中训练一个小型 Transformer 语言模型。该实验关注语言模型的基本训练闭环，包括 tokenizer、数据集、模型结构、交叉熵损失、学习率变化、checkpoint 保存和训练日志整理。
+  \item \textbf{任务微调实验：}在 Qwen3-0.6B 基础模型上进行数学推理 LoRA 微调。该实验关注如何在有限显存下复用预训练模型能力，用少量任务数据让模型适配特定输出格式和推理任务。
+  \item \textbf{偏好对齐实验：}在 SFT 之后构造少量 chosen/rejected 样本进行 DPO 后训练，使模型不仅给出答案，而且更偏向清晰分步和统一的最终答案格式。
+\end{enumerate}
+
+因此，MiniMind 实验回答的是“语言模型如何从数据中学习下一个 token 预测”，Qwen 实验回答的是“已有大模型如何低成本适配一个具体任务”。两者结合后，可以较完整地覆盖从预训练到后训练的主要实践环节。
+
+\section{算例与数据介绍}
+
+\subsection{MiniMind 从头训练数据}
+
+MiniMind 使用本地 \verb|minimind/dataset/pretrain_t2t_mini.jsonl| 作为预训练数据。样本以 JSONL 形式存储，每行主要包含一个 \verb|text| 字段，文本内容由中文问答、写作、常识说明等片段拼接而成。例如，样本可能包含诗歌生成、活动策划、常识问答等自然语言内容。
+
+该数据适合用于自回归语言模型预训练，因为训练目标不要求显式的问题--答案边界，而是把文本 token 序列看成连续语言流，要求模型根据前文预测后续 token。实验中训练到 1 个 epoch 的末尾，终端日志最后一段已被整理到 \verb|minimind/report| 中，并生成了 loss、learning rate 和 epoch time 等可视化文件。
+
+\subsection{Qwen 数学推理数据}
+
+Qwen 实验使用 Hugging Face 上的 \verb|meta-math/GSM8K_zh| 数据构造中文数学推理任务。数据准备脚本将原始样本整理为：
+
+\begin{itemize}
+  \item SFT 训练集：2000 条；
+  \item SFT 验证集：200 条；
+  \item DPO 训练偏好对：300 条；
+  \item DPO 验证偏好对：80 条。
+\end{itemize}
+
+在 SFT 数据中，每个样本被包装为 chat messages。系统提示要求模型扮演中文数学推理助手，用户提示要求“给出分步推理，并在最后用 \verb|最终答案：| 给出答案”。这一步的目的不是重新训练基础语言能力，而是把 Qwen3-0.6B 的通用能力引导到数学解题和规范格式上。
+
+DPO 数据进一步把同一题目的高质量回答作为 chosen，把省略步骤、格式不规范或只给短答案的回答作为 rejected。这样构造出的偏好对不主要改变题目本身，而是强化回答风格：步骤清楚、结论单独成行、最终答案可被自动抽取。
+
+\section{方法设计}
+
+\subsection{MiniMind 自回归预训练}
+
+MiniMind 实验采用标准 causal language modeling 目标。给定 token 序列
+\[
+x_1,x_2,\ldots,x_T,
+\]
+模型在第 $t$ 个位置根据前缀 $x_{<t}$ 预测 $x_t$。训练损失为 token 级交叉熵：
+\[
+\mathcal{L}_{\mathrm{LM}}
+=-\frac{1}{T}\sum_{t=1}^{T}\log p_{\theta}(x_t\mid x_{<t}).
+\]
+
+从头训练的特点是所有模型参数都从初始化状态开始更新，训练结果高度依赖数据规模、模型规模、学习率调度和训练步数。与微调不同，从头训练阶段主要观察整体语言建模损失是否下降，以及末期 loss 是否趋于稳定。
+
+本次 MiniMind 日志尾段覆盖 step 148680 到 158780，共解析 506 个记录点。该尾段的 loss 从 1.9353 变化到 1.7727，均值约为 1.9567，最后 20 个记录点均值约为 1.9445。由于尾段 loss 在 1.3767 到 3.0404 之间波动，报告中更适合描述为“训练末期围绕稳定水平波动”，而不是严格单调下降。
+
+\subsection{Qwen3-0.6B LoRA 监督微调}
+
+Qwen 实验使用 LoRA 进行参数高效微调。LoRA 的核心思想是在冻结基础模型权重 $W$ 的情况下，只训练低秩增量矩阵：
+\[
+W' = W + \frac{\alpha}{r}BA,
+\]
+其中 $A$ 和 $B$ 是可训练低秩矩阵，$r$ 为 LoRA rank，$\alpha$ 为缩放系数。这样可以显著减少训练参数量和优化器状态开销。
+
+本次主要配置如下：
+
+\begin{table}[h]
+\centering
+\caption{Qwen LoRA SFT 主要训练配置}
+\begin{tabular}{ll}
+\toprule
+项目 & 配置 \\
+\midrule
+基础模型 & Qwen/Qwen3-0.6B \\
+训练数据 & GSM8K\_zh SFT 训练集 2000 条 \\
+最大长度 & 512 \\
+batch size & 1 \\
+梯度累积 & 16 \\
+训练轮数 & 1 epoch \\
+LoRA rank / alpha & 8 / 16 \\
+LoRA dropout & 0.05 \\
+目标模块 & q\_proj, k\_proj, v\_proj, o\_proj \\
+精度 & float16 \\
+优化器 & AdamW \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+训练脚本会检查可训练参数比例，避免误把 LoRA 实验变成全参数微调。日志显示可训练参数约为 2,293,760，总参数约为 598,343,680，可训练比例约为 0.383\%。这说明训练确实是 LoRA 微调，而不是全参数训练。
+
+\subsection{DPO 后训练}
+
+在 SFT 之后，实验设计了 DPO 后训练。DPO 直接利用 chosen/rejected 偏好对优化策略模型，不需要显式训练 reward model。其直观目标是：对于同一 prompt，使模型给 chosen 回答的相对概率高于 rejected 回答。
+
+DPO 常用目标可写为：
+\[
+\mathcal{L}_{\mathrm{DPO}}
+=-\mathbb{E}\left[
+\log \sigma\left(
+\beta\left[
+\log\frac{\pi_{\theta}(y_w\mid x)}{\pi_{\mathrm{ref}}(y_w\mid x)}
+-
+\log\frac{\pi_{\theta}(y_l\mid x)}{\pi_{\mathrm{ref}}(y_l\mid x)}
+\right]\right)
+\right],
+\]
+其中 $y_w$ 表示 chosen，$y_l$ 表示 rejected，$\beta$ 控制偏好约束强度。本实验中 chosen 主要保留完整推理与 \verb|最终答案：| 格式，rejected 则构造为短答案、过程省略或格式不规范的回答。
+
+\section{训练过程与日志观察}
+
+\subsection{MiniMind 训练日志}
+
+MiniMind 从头训练完成 1 个 epoch，总步数为 158780。根据整理后的尾段日志：
+
+\begin{table}[h]
+\centering
+\caption{MiniMind 训练尾段指标摘要}
+\begin{tabular}{lrrrr}
+\toprule
+指标 & 首值 & 末值 & 最小值 & 最大值 \\
+\midrule
+loss & 1.9353 & 1.7727 & 1.3767 & 3.0404 \\
+logits\_loss & 1.9353 & 1.7727 & 1.3767 & 3.0404 \\
+aux\_loss & 0.0000 & 0.0000 & 0.0000 & 0.0000 \\
+learning rate & 0.00005448 & 0.00005000 & 0.00005000 & 0.00005448 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+由于日志只覆盖最后约 6.36\% 的训练过程，不能用它完整评价整个训练曲线，但可以说明模型在训练末期仍维持可观测的 loss 波动，学习率也已接近设定末端值。后续报告可结合 \verb|minimind/report/figures/loss_curve.svg| 和 \verb|lr.svg| 展示曲线。
+
+\subsection{Qwen LoRA 训练日志}
+
+Qwen fp16 LoRA 训练共 125 个 optimizer steps。最终日志显示：
+
+\begin{itemize}
+  \item final step loss: 0.4408；
+  \item train loss: 0.556956；
+  \item train runtime: 442.8246 秒；
+  \item train samples per second: 4.516；
+  \item train steps per second: 0.282；
+  \item GPU allocated: 约 1.152GB；
+  \item GPU reserved: 约 1.547GB；
+  \item GPU max allocated: 约 2.198GB。
+\end{itemize}
+
+从日志变化看，SFT loss 从第 1 步的 1.4788 降到第 125 步的 0.4408，说明模型在小规模 GSM8K 风格数据上快速适配了训练分布和输出格式。需要注意的是，这里的 loss 下降主要反映训练集拟合情况，并不等价于数学推理泛化能力，后续仍需要通过 held-out evaluation 或人工样例比较检验。
+
+\section{显存问题与工程处理}
+
+训练过程中曾观察到一个重要现象：模型实际分配显存并不高，但 PyTorch CUDA reserved memory 持续上涨，导致 Windows/WSL 任务管理器出现 GPU 共享内存占用，训练速度明显下降。例如早期 8-bit 训练日志中，\verb|gpu_allocated_gb| 约为 1.05GB，而 \verb|gpu_reserved_gb| 可增长到 7GB 以上。这说明瓶颈不是模型权重或 LoRA 参数本身，而是 CUDA allocator 缓存和碎片化导致的显存保留。
+
+为解决该问题，训练脚本加入了以下处理：
+
+\begin{enumerate}
+  \item 暴露定期释放 CUDA cache 的参数，使 Trainer 按步调用空缓存逻辑：
+\begin{lstlisting}
+--torch-empty-cache-steps 1
+\end{lstlisting}
+  \item 在命令模板中设置 PyTorch CUDA allocator 配置，减少缓存碎片：
+\begin{lstlisting}
+PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True,garbage_collection_threshold:0.8
+\end{lstlisting}
+  \item 在日志中记录 \verb|gpu_allocated_gb|、\verb|gpu_reserved_gb|、\verb|gpu_max_allocated_gb| 和 \verb|gpu_free_gb|，便于判断是否真正爆显存。
+\end{enumerate}
+
+处理后，非量化 fp16 LoRA 训练中 reserved memory 稳定在约 1.5GB 到 2.2GB 区间，训练速度也维持在约 3.5 秒/step。这说明在本实验设置下，不量化基础模型也可以完成 LoRA 微调；但这仍然不是全参数微调。若进行全参数训练，优化器状态和梯度会显著增加显存需求，消费级显卡仍然存在较大风险。
+
+\section{实验结果与分析}
+
+综合两个实验可以得到以下结论：
+
+\begin{itemize}
+  \item MiniMind 从头训练展示了语言模型基础训练流程。训练末期 loss 已进入波动区间，说明模型完成了一个完整 epoch 的预训练闭环。
+  \item Qwen LoRA SFT 在 2000 条数学推理样本上快速降低训练 loss，说明参数高效微调能让已有基础模型适配特定任务格式。
+  \item LoRA 参数量只占总参数的 0.383\%，验证了该方法在低显存设备上的可行性。
+  \item DPO 数据构造的目标不是让模型记住更多题目，而是通过偏好对强化“步骤清楚”和“最终答案格式规范”。
+  \item 显存日志表明，实践中需要区分 allocated memory 和 reserved memory。后者过高可能导致共享显存介入和速度严重下降。
+\end{itemize}
+
+\section{后续工作}
+
+当前报告主要完成训练过程说明和日志级分析。后续还可以补充以下内容：
+
+\begin{enumerate}
+  \item 对 Qwen base、SFT LoRA、SFT+DPO 三个版本进行同一验证集的 exact-match 评估；
+  \item 选取若干数学题样例，对比 SFT 前后答案格式和推理步骤；
+  \item 将 MiniMind 与 Qwen 的 loss 曲线、显存曲线插入最终 PDF；
+  \item 继续扩大 GSM8K\_zh 训练集规模，观察 LoRA rank、max length 和 DPO beta 对结果的影响。
+\end{enumerate}
+
+\section{小结}
+
+本实践从 MiniMind 小模型预训练出发，理解了语言模型从 token 序列中学习的基本机制；又基于 Qwen3-0.6B 完成了数学推理 LoRA 微调和 DPO 偏好训练设计，掌握了在有限显存下进行任务适配的工程方法。实验过程中还发现并解决了 PyTorch CUDA cache 导致的 reserved memory 膨胀问题，使非量化 fp16 LoRA 训练能够稳定运行。整体来看，本实验覆盖了从头训练、监督微调、偏好后训练和训练日志分析等大语言模型实践中的关键环节。
+
+\end{document}

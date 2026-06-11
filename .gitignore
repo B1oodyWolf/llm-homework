@@ -1,0 +1,53 @@
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+
+# Local environments
+.venv/
+venv/
+env/
+.env
+
+# Large or generated ML artifacts
+data/
+dataset/
+datasets/
+outputs/
+out/
+checkpoints/
+ckpt*/
+logs/
+reports/
+*.pth
+*.pt
+*.bin
+*.safetensors
+*.ckpt
+*.onnx
+*.jsonl
+*.log
+
+# Hugging Face / cache folders
+.cache/
+hf_cache/
+wandb/
+swanlog/
+
+# TeX generated files
+*.aux
+*.bbl
+*.bcf
+*.blg
+*.fdb_latexmk
+*.fls
+*.log
+*.out
+*.run.xml
+*.synctex.gz
+*.toc
+*.xdv
+
+# Keep report source, not generated PDFs by default.
+*.pdf
