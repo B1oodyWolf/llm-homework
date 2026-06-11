@@ -5,7 +5,7 @@
 1. `minimind_pretrain/`：MiniMind 从头预训练实验的日志整理与可视化辅助脚本。
 2. `qwen_math_lora/`：`Qwen/Qwen3-0.6B` 在 `meta-math/GSM8K_zh` 上做 LoRA SFT，并用少量 chosen/rejected 样本做 DPO 后训练。
 
-仓库**不包含**模型权重、训练数据、LoRA adapter、训练日志、生成的图表和报告 TeX 源码。这些文件体积较大或不适合直接提交；请按下面命令自行下载或生成。
+仓库**不包含**模型权重、训练数据、LoRA adapter、训练日志、生成的图表和报告 TeX 源码。这些文件体积较大或不适合直接提交；但本仓库给出了完整的复现流程。
 
 ## 目录结构
 
@@ -23,7 +23,7 @@
 
 ## 环境准备
 
-建议使用已有 GPU 环境；如果新建环境，可参考：
+新建环境可参考：
 
 ```bash
 conda create -n llm-homework python=3.11 -y
@@ -34,7 +34,7 @@ pip install -r requirements.txt
 python -u scripts/check_env.py
 ```
 
-如果直连 Hugging Face 需要代理，请使用你本机已有代理设置；本仓库脚本不会修改代理变量。也可以使用镜像：
+如果直连 Hugging Face 仓库脚本不会修改代理变量。也可以使用镜像：
 
 ```bash
 export HF_ENDPOINT=https://hf-mirror.com
@@ -55,7 +55,7 @@ pip install -r requirements.txt
 - ModelScope: https://www.modelscope.cn/datasets/gongjy/minimind_dataset/files
 - Hugging Face: https://huggingface.co/datasets/jingyaogong/minimind_dataset/tree/main
 
-快速复现实验通常至少下载：
+快速复现实验通常最少会下载：
 
 ```text
 pretrain_t2t_mini.jsonl
@@ -71,7 +71,7 @@ minimind/
     └── sft_t2t_mini.jsonl
 ```
 
-运行从头预训练并保存终端日志：
+运行从头预训练同时保存终端日志：
 
 ```bash
 cd minimind/trainer
@@ -83,7 +83,7 @@ python -u train_pretrain.py \
   2>&1 | tee ../pretrain_run.log
 ```
 
-把本仓库的日志整理脚本复制或直接指定路径运行：
+运行：
 
 ```bash
 python -u /path/to/llm-homework/minimind_pretrain/report_helpers/plot_training_log.py \
@@ -91,11 +91,9 @@ python -u /path/to/llm-homework/minimind_pretrain/report_helpers/plot_training_l
   --out-dir ../report_figures
 ```
 
-脚本会生成 `metrics.csv`、`summary.json`、`summary.md` 和若干 SVG 曲线，用于实验报告。
+脚本会生成 `metrics.csv`、`summary.json`、`summary.md` 和若干 SVG 曲线。
 
 ## 实验二：Qwen3-0.6B 中文数学推理 LoRA
-
-进入项目目录：
 
 ```bash
 cd qwen_math_lora
@@ -114,23 +112,23 @@ python -u scripts/prepare_data.py \
   --dpo-eval-size 80
 ```
 
-生成的 `data/` 目录已被 `.gitignore` 排除，不应提交。
+生成的 `data/` 目录已被 `.gitignore` 排除，在这里没有提交。
 
 ### LoRA SFT
 
-`Qwen/Qwen3-0.6B` 会在首次训练或推理时由 transformers 自动下载到本机 Hugging Face cache。消费级 8GB 显存优先使用 int8+fp16 配置：
+`Qwen/Qwen3-0.6B` 会在首次训练或推理时由 transformers 自动下载到本机 Hugging Face cache。使用 int8+fp16 配置：
 
 ```bash
 bash configs/commands_ann_8bit_fp16.sh
 ```
 
-如果确认显存稳定，也可尝试非量化 fp16 LoRA：
+如果是非量化 fp16 LoRA：
 
 ```bash
 bash configs/commands_ann_fp16_lora.sh
 ```
 
-这些命令会把训练输出写入 `outputs/`，日志写入 `logs/`，图表写入 `reports/`；这些目录都不会被 git 跟踪。
+训练输出写入 `outputs/`，日志写入 `logs/`，图表写入 `reports/`。
 
 ### DPO 后训练
 
@@ -176,10 +174,3 @@ python -u scripts/evaluate_gsm8k_zh.py \
   --limit 100
 ```
 
-## 重要说明
-
-- 本仓库只提交代码和配置。
-- 不提交 Hugging Face 模型、MiniMind 权重、训练数据、adapter、日志和图表。
-- 不提交报告 TeX 源码；报告作为单独产物管理。
-- 训练前请确认数据/模型的许可证和课程要求。
-- 在 WSL/Windows 下如果出现 GPU 共享内存占用，优先使用 `--torch-empty-cache-steps 1` 和 `PYTORCH_CUDA_ALLOC_CONF` 配置降低 PyTorch reserved memory 膨胀。
