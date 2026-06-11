@@ -36,6 +36,7 @@ wandb/
 swanlog/
 
 # TeX generated files
+*.tex
 *.aux
 *.bbl
 *.bcf

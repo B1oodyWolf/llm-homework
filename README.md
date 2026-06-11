@@ -4,9 +4,8 @@
 
 1. `minimind_pretrain/`：MiniMind 从头预训练实验的日志整理与可视化辅助脚本。
 2. `qwen_math_lora/`：`Qwen/Qwen3-0.6B` 在 `meta-math/GSM8K_zh` 上做 LoRA SFT，并用少量 chosen/rejected 样本做 DPO 后训练。
-3. `report/`：实践报告的 LaTeX 源码。
 
-仓库**不包含**模型权重、训练数据、LoRA adapter、训练日志和生成的图表。这些文件体积较大，且可能受各自数据/模型许可证约束；请按下面命令自行下载或生成。
+仓库**不包含**模型权重、训练数据、LoRA adapter、训练日志、生成的图表和报告 TeX 源码。这些文件体积较大或不适合直接提交；请按下面命令自行下载或生成。
 
 ## 目录结构
 
@@ -20,8 +19,6 @@
 │   ├── requirements.txt
 │   ├── scripts/
 │   └── src/qwen_math_lora/
-└── report/
-    └── practice_report.tex
 ```
 
 ## 环境准备
@@ -179,20 +176,10 @@ python -u scripts/evaluate_gsm8k_zh.py \
   --limit 100
 ```
 
-## 报告编译
-
-报告源码在 `report/practice_report.tex`。编译：
-
-```bash
-cd report
-xelatex practice_report.tex
-```
-
-默认 `.gitignore` 不提交生成的 PDF；如需提交 PDF，可临时使用 `git add -f report/practice_report.pdf`。
-
 ## 重要说明
 
-- 本仓库只提交代码、配置和报告源文件。
+- 本仓库只提交代码和配置。
 - 不提交 Hugging Face 模型、MiniMind 权重、训练数据、adapter、日志和图表。
+- 不提交报告 TeX 源码；报告作为单独产物管理。
 - 训练前请确认数据/模型的许可证和课程要求。
 - 在 WSL/Windows 下如果出现 GPU 共享内存占用，优先使用 `--torch-empty-cache-steps 1` 和 `PYTORCH_CUDA_ALLOC_CONF` 配置降低 PyTorch reserved memory 膨胀。
